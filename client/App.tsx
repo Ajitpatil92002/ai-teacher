@@ -2,7 +2,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { AppState, Course, Module, QuizQuestion } from './types';
-import { generateSyllabus, streamLessonContent } from './services/gemini';
+import { generateSyllabus, streamLessonContent, getCourses, deleteCourse as deleteCourseApi, updateQuizScore } from './services/api';
 import { 
   Sparkles, 
   BookOpen, 
@@ -171,10 +171,8 @@ type Tab = 'lesson' | 'quiz';
 
 const App: React.FC = () => {
   // --- Global State ---
-  const [courses, setCourses] = useState<Course[]>(() => {
-      const saved = localStorage.getItem('ai-teacher-courses');
-      return saved ? JSON.parse(saved) : [];
-  });
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [isLoadingCourses, setIsLoadingCourses] = useState(true);
 
   // --- Theme State ---
   const [isDarkMode, setIsDarkMode] = useState(() => {
@@ -203,10 +201,13 @@ const App: React.FC = () => {
   const contentEndRef = useRef<HTMLDivElement>(null);
   const streamBufferRef = useRef<string>('');
 
-  // --- Persistence Effect ---
+  // --- Load courses from backend ---
   useEffect(() => {
-    localStorage.setItem('ai-teacher-courses', JSON.stringify(courses));
-  }, [courses]);
+    getCourses()
+      .then(setCourses)
+      .catch(console.error)
+      .finally(() => setIsLoadingCourses(false));
+  }, []);
 
   // --- Theme Effect ---
   useEffect(() => {
@@ -266,12 +267,17 @@ const App: React.FC = () => {
     }
   };
 
-  const handleDeleteCourse = (e: React.MouseEvent, courseId: string) => {
+  const handleDeleteCourse = async (e: React.MouseEvent, courseId: string) => {
       e.stopPropagation();
       if (window.confirm("Are you sure you want to delete this course? This cannot be undone.")) {
-          setCourses(prev => prev.filter(c => c.id !== courseId));
-          if (activeCourseId === courseId) {
-              setActiveCourseId(null);
+          try {
+            await deleteCourseApi(courseId);
+            setCourses(prev => prev.filter(c => c.id !== courseId));
+            if (activeCourseId === courseId) {
+                setActiveCourseId(null);
+            }
+          } catch (error) {
+            console.error("Failed to delete course:", error);
           }
       }
   };
@@ -295,7 +301,7 @@ const App: React.FC = () => {
 
     try {
       if (!activeCourse) return;
-      const stream = streamLessonContent(activeCourse.title, module.title, module.description);
+      const stream = streamLessonContent(activeCourse.id, module.id, activeCourse.title, module.title, module.description);
       
       let fullText = '';
       for await (const chunk of stream) {
@@ -355,6 +361,8 @@ const App: React.FC = () => {
   };
 
   const handleQuizComplete = (moduleId: string, scorePercent: number) => {
+      const isCompleted = scorePercent >= 60;
+      updateQuizScore(moduleId, scorePercent, isCompleted).catch(console.error);
       setCourses(prev => prev.map(c => {
           if (c.id === activeCourseId) {
               return {
@@ -363,7 +371,7 @@ const App: React.FC = () => {
                       if (m.id === moduleId) {
                           return {
                               ...m,
-                              isCompleted: scorePercent >= 60,
+                              isCompleted,
                               quizScore: scorePercent
                           };
                       }
@@ -725,7 +733,15 @@ const App: React.FC = () => {
   };
 
   // --- Main Render Logic ---
-  
+
+  if (isLoadingCourses) {
+      return (
+          <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
+              <Loader2 className="w-8 h-8 animate-spin text-sky-500" />
+          </div>
+      );
+  }
+
   if (courses.length === 0 || isCreating) {
       return renderLandingOrCreate();
   }
