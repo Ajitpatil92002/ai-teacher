@@ -172,12 +172,17 @@ Tone: Enthusiastic, clear, and encouraging.`;
     // Set up streaming response
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
     res.setHeader("Transfer-Encoding", "chunked");
+    res.setHeader("Cache-Control", "no-cache");
+    res.flushHeaders();
 
     let fullText = "";
 
     for await (const chunk of result.textStream) {
       fullText += chunk;
       res.write(chunk);
+      if (typeof (res as any).flush === 'function') {
+        (res as any).flush();
+      }
     }
 
     res.end();
